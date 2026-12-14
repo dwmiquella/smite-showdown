@@ -99,3 +99,7 @@ draws and rematches. The networking tests use real WebSocket clients. See
 - The host seat gets auto-attack tie priority in four of the seven rounds. This is a fixed,
   disclosed rule; spell timing can work around it.
 - Rooms are ephemeral; there are no accounts, history or matchmaking.
+
+## License
+
+[MIT](LICENSE). The monster artwork in `public/` is original and covered by the same license.

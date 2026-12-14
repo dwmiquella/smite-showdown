@@ -27,6 +27,7 @@ export const MONSTERS = Object.freeze([
   { name: 'The Thorn Regent', image: '/thorn.svg', theme: 'forest' },
   { name: 'The Astral Manta', image: '/manta.svg', theme: 'astral' },
 ]);
+const SPELLS = Object.freeze(['smite', 'burst', 'stun']);
 const fresh = (name) => ({
   name,
   energy: RULES.energy,
@@ -84,73 +85,93 @@ export class Game {
   log(type, data = {}) {
     this.events.push({ id: ++this.eventId, time: this.time, type, ...data });
   }
+  /**
+   * Validate and apply one player action. Returns an error message for the client, or
+   * null on success. Checks run in a fixed order: connection and sequence number first,
+   * then forfeit (allowed while paused), then pause, ready, live-phase and stun checks.
+   */
   command(seat, msg, wall = Date.now()) {
-    const p = this.players[seat];
-    if (!p?.connected) return 'Not connected.';
-    if (!Number.isSafeInteger(msg.seq) || msg.seq <= p.lastSeq)
+    const player = this.players[seat];
+    if (!player?.connected) return 'Not connected.';
+    if (!Number.isSafeInteger(msg.seq) || msg.seq <= player.lastSeq)
       return 'Duplicate or out-of-order action.';
-    p.lastSeq = msg.seq;
-    if (msg.action === 'forfeit') {
-      if (
-        !this.paused ||
-        this.missingSince === null ||
-        wall - this.missingSince < RULES.reconnect ||
-        this.players[1 - seat]?.connected
-      )
-        return 'Forfeit is not available yet.';
-      this.phase = 'final';
-      this.paused = false;
-      this.pending = [];
-      this.result = `${p.name} wins by disconnect forfeit.`;
-      this.forfeitWinner = seat;
-      for (const x of this.players) {
-        x.ready = false;
-        x.attack = false;
-      }
-      return null;
-    }
+    player.lastSeq = msg.seq;
+    if (msg.action === 'forfeit') return this.claimForfeit(seat, wall);
     if (this.paused) return 'Match paused while a player reconnects.';
-    if (msg.action === 'ready') {
-      if (!['lobby', 'results', 'final'].includes(this.phase) || this.pending.length)
-        return 'Wait for the current actions to resolve.';
-      p.ready = true;
-      if (this.players.every((x) => x?.ready && x.connected)) {
-        if (this.phase === 'final') {
-          for (const x of this.players) {
-            x.energy = x.revealedEnergy = RULES.energy;
-            x.score = 0;
-          }
-          this.round = 0;
-          this.history = [];
-          this.forfeitWinner = undefined;
-        }
-        this.startRound();
-      }
-      return null;
-    }
+    if (msg.action === 'ready') return this.markReady(player);
     if (this.phase !== 'live') return 'The round is not live.';
-    if (p.stunnedUntil > this.time)
+    if (player.stunnedUntil > this.time)
       return 'Stunned: wait for Disrupt to expire. Committed casts still land.';
-    if (msg.action === 'attack') {
-      p.attack = !p.attack;
-      this.log('attack', { seat, enabled: p.attack });
-      return null;
+    if (msg.action === 'attack') return this.toggleAttack(seat, player);
+    if (SPELLS.includes(msg.action)) return this.castSpell(seat, player, msg.action);
+    return 'Unknown action.';
+  }
+
+  /** The connected player wins once the rival has been gone for the reconnect grace period. */
+  claimForfeit(seat, wall) {
+    if (
+      !this.paused ||
+      this.missingSince === null ||
+      wall - this.missingSince < RULES.reconnect ||
+      this.players[1 - seat]?.connected
+    )
+      return 'Forfeit is not available yet.';
+    this.phase = 'final';
+    this.paused = false;
+    this.pending = [];
+    this.result = `${this.players[seat].name} wins by disconnect forfeit.`;
+    this.forfeitWinner = seat;
+    for (const p of this.players) {
+      p.ready = false;
+      p.attack = false;
     }
-    if (!['smite', 'burst', 'stun'].includes(msg.action)) return 'Unknown action.';
+    return null;
+  }
+
+  /** Start the next round (or a rematch after the final) once both players are ready. */
+  markReady(player) {
+    if (!['lobby', 'results', 'final'].includes(this.phase) || this.pending.length)
+      return 'Wait for the current actions to resolve.';
+    player.ready = true;
+    if (this.players.every((p) => p?.ready && p.connected)) {
+      if (this.phase === 'final') {
+        for (const p of this.players) {
+          p.energy = p.revealedEnergy = RULES.energy;
+          p.score = 0;
+        }
+        this.round = 0;
+        this.history = [];
+        this.forfeitWinner = undefined;
+      }
+      this.startRound();
+    }
+    return null;
+  }
+
+  toggleAttack(seat, player) {
+    player.attack = !player.attack;
+    this.log('attack', { seat, enabled: player.attack });
+    return null;
+  }
+
+  /**
+   * Commit a once-per-round spell. Energy is spent immediately (hidden from the rival
+   * until impact) and the effect is queued to resolve after its cast time.
+   */
+  castSpell(seat, player, action) {
     const config = {
       smite: { cost: 0, cast: RULES.smiteCast, damage: this.smiteDamage },
       burst: { cost: RULES.burstCost, cast: RULES.burstCast, damage: RULES.burst },
       stun: { cost: RULES.stunCost, cast: RULES.stunCast, damage: 0 },
-    }[msg.action];
-    if (!config) return 'Unknown action.';
-    const used = msg.action + 'Used';
-    if (p[used]) return 'That action was already used this round.';
-    if (p.energy < config.cost) return 'Not enough energy.';
-    p.energy -= config.cost;
-    p[used] = true;
+    }[action];
+    const used = action + 'Used';
+    if (player[used]) return 'That action was already used this round.';
+    if (player.energy < config.cost) return 'Not enough energy.';
+    player.energy -= config.cost;
+    player[used] = true;
     const effect = {
       seat,
-      action: msg.action,
+      action,
       cost: config.cost,
       damage: config.damage,
       at: this.time + config.cast,
@@ -158,7 +179,7 @@ export class Game {
       order: ++this.order,
     };
     this.pending.push(effect);
-    this.log('cast', { seat, action: msg.action, resolves: effect.at, order: effect.order });
+    this.log('cast', { seat, action, resolves: effect.at, order: effect.order });
     return null;
   }
   startRound() {
