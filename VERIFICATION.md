@@ -1,11 +1,33 @@
-# Version 2 verification
+# Verification
 
-23 automated engine and WebSocket checks passed before deployment. Coverage: same-tick Smite races in either seat order, nonlethal first casts, deadline precedence, spell/environment/attack ordering, unique scoring, energy reservation and overspending, capped regeneration and ready spam, Smite evolution, overlapping spells, stun timing and expiration, committed casts surviving stun, simultaneous Disrupts, skipped attack cadence, pause/reconnect, post-kill fizzles, duplicate/stale/malformed actions, forfeits, seven-round draws, rematch resets, monster rotation, and bounded live history.
+## Automated (`npm test`)
 
-The WebSocket integration check creates a room, joins a second connection, rejects a third, verifies reserved spending, rejects a duplicate, and restores a disconnected seat. These automated checks are separate from browser acceptance.
+**Engine tests** (`test/game.test.js`): same-tick Smite races from either seat, nonlethal first
+casts, deadline precedence, spell/arena/attack ordering, single-point scoring, energy reservation
+and overspending, capped regeneration, Smite growth, overlapping spells, stun timing and
+expiry, committed casts landing through stun, simultaneous Disrupts, skipped attack cadence,
+pause and reconnect, post-kill fizzles, duplicate/stale/malformed actions, forfeits, seven-round
+draws, rematch resets, monster rotation and bounded live history.
 
-Version 2 deployed successfully on Render (commit 74d9fd5d3aa6042e138f49c3abae329fe5046c99). Public two-tab browser acceptance completed: create/join and ready countdown; both auto attacks; Disrupt and Burst spending reduced energy from 3 to 1; recap recorded the 600 ms stun; one auto-attack winner received one point; round 2 regenerated energy to 2, changed the monster to Thorn Regent and Smite to 700; the recap confirmed exactly 700 Smite damage and an environmental kill awarded no points; round 3 regenerated energy again and showed Astral Manta with 800 Smite. No browser console errors were reported. Precise same-tick cast races, seven-round v2 progression and rematch resets are covered by the automated checks, not claimed as manual browser tests.
+**Network tests** (`test/network.test.js`): create a room, join with a second WebSocket
+client, reject a third, check reserved spending, reject a duplicate action, and restore a
+disconnected seat.
 
-Known limits: physical two-device/network latency and phone touch testing are not verified. The available browser previously ignored its 390-pixel viewport override. Prototype balance is not a fairness guarantee. Rooms are intentionally ephemeral and reset on deployment.
+## Manual browser check (deployed build, two tabs)
 
+Checked on the deployed version 2 build:
 
+- Create/join and ready countdown; both players' auto attacks.
+- Disrupt + Burst spent energy from 3 to 1; the recap recorded the 600 ms stun.
+- An auto-attack kill awarded exactly one point.
+- Round 2 regenerated energy to 2, switched to Thorn Regent, and raised Smite to 700;
+  an arena kill awarded no points.
+- Round 3 regenerated energy again and showed Astral Manta with 800 Smite.
+- No browser console errors.
+
+## Not yet verified
+
+- Two physical devices on different networks (real latency).
+- Phone touch controls and narrow viewports.
+- Full seven-round progression and rematch in a browser (covered by automated tests only).
+- Game balance. These checks confirm the rules work as written, not that the game is fair.
